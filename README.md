@@ -113,10 +113,28 @@ WARNING! You can see that it prints two `Total Scores`. One (`32`) is calculated
 
 If you don't want this message, you can either increase the Anomaly Score threshold via your `conf/crs-setup.conf`, or by removing rule `949110` file entirely (not advised).
 
+Several payloads are sent together in a single request, and the score refers to the whole request.
+Parameters are named `q`, `q2`, `q3`, ... unless you name each of them with `-k`
+
+```console
+$ python3 main.py -k user -k comment "admin" "<script>alert(1)</script>"
+```
+
+If a configuration or rule file cannot be loaded, the error is printed on stderr and the CLI exits with status `1` without printing a score.
+
 `modsecurity-cli` has many options, check out the `--help` for all details! *(a wiki is coming)*
 
 ```console
 $ python3 main.py --help
+```
+
+## Running the tests
+
+The tests run the CLI against the real `pymodsecurity` bindings (the CoreRuleSet is not needed)
+
+```console
+$ pip install pytest
+$ python3 -m pytest tests
 ```
 
 ## TODOs
