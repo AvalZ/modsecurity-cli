@@ -44,10 +44,39 @@ def version(value: bool):
         exit()
 
 
+def load_files(rules, paths):
+    """Load configuration/rule files in order, reporting every failure on stderr.
+
+    Exit with status 1 if any file is rejected: libmodsecurity discards a
+    rejected file entirely, so the resulting score would be misleading.
+    """
+    failed = False
+    previous_errors = ""
+    for path in paths:
+        loaded = rules.loadFromUri(path)
+        # getParserError() accumulates messages from all the files loaded so far
+        errors = rules.getParserError()
+        # A message with a non-negative result is not fatal (e.g. the audit log,
+        # which this CLI never writes, cannot be opened by an unprivileged user)
+        if loaded < 0:
+            failed = True
+            typer.echo(f"Error: could not load {path}: {errors.removeprefix(previous_errors).strip()}", err=True)
+        previous_errors = errors
+    if failed:
+        raise typer.Exit(code=1)
+
+
+def parse_header(header):
+    name, separator, value = header.partition(':')
+    if not separator or not name.strip():
+        raise typer.BadParameter(f"invalid header '{header}', expected 'Name: value'")
+    return name.strip(), value.strip()
+
+
 @app.command()
 def parameter(
             payloads: Annotated[List[str], typer.Argument()],
-            keys: Annotated[List[str], typer.Option('-k', '--key', help="List of key for parameters (must match the number of payloads)")] = [],
+            keys: Annotated[List[str], typer.Option('-k', '--key', help="List of keys for parameters (must match the number of payloads). Defaults to q, q2, q3, ...")] = [],
             request_body: Annotated[typer.FileBinaryRead, typer.Option(help="Request Body file")] = None,
             base_uri: Annotated[str, typer.Option(help="Base URI for payload evaluation")] = "http://www.modsecurity.org/test",
             method: Annotated[str, typer.Option(help="Method")] = "",
@@ -68,22 +97,27 @@ def parameter(
         method = 'POST' if request_body else 'GET'
 
     if not keys:
-        keys = ['q']
+        # Distinct names, so that CRS does not detect HTTP Parameter Pollution
+        keys = ['q'] + [f'q{i}' for i in range(2, len(payloads) + 1)]
+    elif len(keys) != len(payloads):
+        raise typer.BadParameter(f"got {len(keys)} key(s) for {len(payloads)} payload(s), the numbers must match")
 
-    encoded_query = urlencode(dict(zip(keys, payloads)))
+    parsed_headers = [parse_header(header) for header in headers]
+
+    # A list of pairs (not a dict) preserves repeated keys
+    encoded_query = urlencode(list(zip(keys, payloads)))
     full_url = f"{base_uri}?{encoded_query}"
     parsed_url = urlparse(full_url)
 
     rules = RulesSet()
 
-    # Load basic conf
-    for config in configs:
-        rules.loadFromUri(config)
+    # Unsorted rules cause unexpected behaviors for SETVAR
+    rule_files = sorted(glob.glob(f"{rules_path}/*.conf"))
+    if not rule_files:
+        typer.echo(f"Warning: no rule files (*.conf) found in {rules_path}", err=True)
 
-    # Load rules
-    for rule_path in sorted(glob.glob(f"{rules_path}/*.conf")):
-        # Unsorted rules cause unexpcted behaviors for SETVAR
-        rules.loadFromUri(rule_path)
+    # Load basic conf, then rules
+    load_files(rules, configs + rule_files)
 
     transaction = Transaction(modsec, rules)
 
@@ -93,10 +127,9 @@ def parameter(
     transaction.processURI(full_url, method, "2.0")
     
     # Headers
-    headers.append(f"Host: {parsed_url.netloc}") # Avoid matching rule 920280
-    for header in headers:
-        name, value = header.split(':')
-        transaction.addRequestHeader(name, value.strip()) # Avoid matching rule 920280
+    parsed_headers.append(("Host", parsed_url.netloc)) # Avoid matching rule 920280
+    for name, value in parsed_headers:
+        transaction.addRequestHeader(name, value)
     transaction.processRequestHeaders()
 
     
