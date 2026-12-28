@@ -5,7 +5,7 @@ from ModSecurity import LogProperty
 
 import re
 import glob
-from urllib.parse import urlparse, urlencode
+from urllib.parse import urlsplit, urlencode
 import typer
 from typing import List, Optional
 from typing_extensions import Annotated
@@ -107,7 +107,7 @@ def parameter(
     # A list of pairs (not a dict) preserves repeated keys
     encoded_query = urlencode(list(zip(keys, payloads)))
     full_url = f"{base_uri}?{encoded_query}"
-    parsed_url = urlparse(full_url)
+    parsed_url = urlsplit(full_url)
 
     rules = RulesSet()
 
@@ -124,7 +124,10 @@ def parameter(
     # URI
     if verbose:
         print(method, full_url)
-    transaction.processURI(full_url, method, "2.0")
+    # Send path and query only, as a client does: with an absolute URL, scheme
+    # and host end up in REQUEST_FILENAME and match rules against any payload
+    request_uri = f"{parsed_url.path or '/'}?{parsed_url.query}"
+    transaction.processURI(request_uri, method, "2.0")
     
     # Headers
     parsed_headers.append(("Host", parsed_url.netloc)) # Avoid matching rule 920280

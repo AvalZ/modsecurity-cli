@@ -15,6 +15,9 @@ SecRule &ARGS:dup "@eq 2" "id:1004,phase:2,pass,log,msg:'duplicate key',severity
 SecRule REQUEST_HEADERS:Referer "@streq http://example.com:8080/a?b=c" "id:1005,phase:1,pass,log,msg:'full referer',severity:'CRITICAL'"
 SecRule ARGS "@rx ^(a+)+$" "id:1006,phase:2,pass,log,msg:'slow regex',severity:'CRITICAL'"
 SecRule TX:MSC_PCRE_LIMITS_EXCEEDED "@eq 1" "id:1007,phase:2,pass,log,msg:'PCRE limits exceeded',severity:'CRITICAL'"
+SecRule REQUEST_FILENAME "@streq /test" "id:1008,phase:1,pass,log,msg:'path only',severity:'INFO'"
+SecRule REQUEST_FILENAME "@streq /" "id:1009,phase:1,pass,log,msg:'root path',severity:'INFO'"
+SecRule REQUEST_FILENAME "@contains ://" "id:1010,phase:1,pass,log,msg:'URL in path',severity:'INFO'"
 """
 
 
@@ -128,3 +131,18 @@ def test_header_without_colon_is_rejected(run):
     assert result.returncode == 2
     assert "Traceback" not in result.stderr
     assert "Referer" in result.stderr
+
+
+# Request URI
+
+def test_request_uri_excludes_scheme_and_host(run):
+    result = run("-v", "hello")
+    assert result.returncode == 0, result.stderr
+    assert "1008" in result.stdout
+    assert "1010" not in result.stdout
+
+
+def test_base_uri_without_path_requests_root(run):
+    result = run("-v", "--base-uri", "http://example.com", "hello")
+    assert "1009" in result.stdout
+    assert "1010" not in result.stdout
